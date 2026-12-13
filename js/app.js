@@ -279,6 +279,11 @@ const tone = (value, cls) =>
 const signed = (n) => tone(n, num(n) < 0 ? "neg" : "pos");
 const owed = (n) => tone(n, "neg");
 const earned = (n) => tone(n, "pos");
+const profit = (n) => earned(Math.max(0, num(n)));
+const toCover = (n, key = "toCover") =>
+  Math.round(num(n) * 100) < 0
+    ? `<div class="to-cover">${t(key, { v: `<i class="v neg">${money(-num(n))}</i>` })}</div>`
+    : "";
 function fmtDate(s) {
   if (!s) return "—";
   if (s >= NOEND) return t("noEnd");
@@ -1709,43 +1714,20 @@ function restockForm(p) {
 }
 
 /* ---- transactions ---- */
-function txForm(x, preType) {
+// The only manual entry is a credit top-up. Older entries of other kinds keep their kind when edited.
+function txForm(x) {
   const isNew = !x;
-  const types = [
-    { v: "expense", l: t("expense") },
-    { v: "income", l: t("income") },
-    { v: "deposit", l: t("deposit") },
-    { v: "withdraw", l: t("withdraw") },
-  ];
-  const cats = ["expense", "income", "deposit", "withdraw"];
-  const data = x
-    ? {
-        kind: cats.includes(x.category) ? x.category : x.category,
-        amount: x.amount,
-        note: x.note,
-        date: x.date,
-      }
-    : { kind: preType || "expense", date: today() };
-  const editable = !x || cats.includes(x.category);
   openForm({
-    title: t("newTx"),
+    title: isNew ? t("expense") : t("cat_" + x.category),
     fields: [
-      ...(editable ? [{ k: "kind", label: t("type"), type: "select", options: types }] : []),
       { k: "amount", label: t("amount"), type: "number", req: true, half: true },
       { k: "date", label: t("date"), type: "date", half: true },
       { k: "note", label: t("notes") },
     ],
-    data,
+    data: x ? { amount: x.amount, note: x.note, date: x.date } : { date: today() },
     onSubmit: (v) => {
-      const kind = editable ? v.kind : x.category;
-      const type =
-        kind === "income" || kind === "deposit"
-          ? "in"
-          : kind === "expense" || kind === "withdraw"
-            ? "out"
-            : x.type;
-      if (isNew) addTx(type, v.amount, kind, (v.note || "") + v.__note("amount"), v.date);
-      else Object.assign(x, { type, category: kind, amount: num(v.amount), note: v.note, date: v.date });
+      if (isNew) addTx("out", v.amount, "expense", (v.note || "") + v.__note("amount"), v.date);
+      else Object.assign(x, { amount: num(v.amount), note: v.note, date: v.date });
     },
     onDelete: isNew
       ? null
@@ -1872,7 +1854,8 @@ function accCard(a) {
    ${unlinked ? `<button class="btn ghost" data-act="link" style="margin-top:12px">${t("linkSubs", { n: unlinked })}</button>` : ""}
    <div class="row2" style="margin-top:12px;gap:8px">
     <div class="stat" style="padding:9px 10px"><div><span>${t("cost")} / ${t("revenue")}</span><b class="ltr" style="font-size:15px">${money(a.cost)} / ${money(u.rev)}</b></div></div>
-    <div class="stat" style="padding:9px 10px"><div><span>${t("profit")}</span><b class="ltr" >${signed(u.profit)}</b></div></div></div>
+    <div class="stat" style="padding:9px 10px"><div><span>${t("profit")}</span><b class="ltr" >${profit(u.profit)}</b></div></div></div>
+   ${toCover(u.profit, "toCoverCost")}
    <div class="mini-acts"><button data-act="add">${I("plus")} ${t("customer")}</button><button data-act="msg" class="wa">${I("mega")}</button>${a.end && a.end < NOEND ? `<button data-act="renew">${I("renew")} ${t("renew")}</button>` : ""}<button data-act="edit">${I("edit")}</button><button data-act="del" aria-label="delete" style="color:var(--bad)">${I("trash")}</button></div></div>`;
 }
 function accMini(a) {
@@ -2034,7 +2017,7 @@ function viewHome() {
     .slice(0, 6);
   return `
   ${iosHint()}${backupBanner()}<div class="hero"><button data-nav="wallet" class="hero-main"><span class="lbl">${t("balance")}</span><span class="big">${signed(balance())}</span>${m2(Math.abs(balance()))}</button>
-   <div class="row"><button data-nav="wallet" class="pill"><span>${t("monthRevenue")}</span><b>${earned(m.rev)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthCosts")}</span><b>${owed(m.cost)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthProfit")}</span><b>${signed(m.net)}</b></button></div></div>
+   <div class="row"><button data-nav="wallet" class="pill"><span>${t("monthRevenue")}</span><b>${earned(m.rev)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthCosts")}</span><b>${owed(m.cost)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthProfit")}</span><b>${profit(m.net)}</b></button></div>${toCover(m.net)}</div>
   <div class="qa">
    <button data-qa="sub"><div class="ic" style="background:#7c5cff22;color:#7c5cff">${I("subs")}</div>${t("addSub")}</button>
    <button data-qa="cust"><div class="ic" style="background:#0ea5e922;color:#0ea5e9">${I("user")}</div>${t("addCust")}</button>
@@ -2067,7 +2050,7 @@ function bindHome() {
         const q = b.dataset.qa;
         if (q === "sub") subForm();
         if (q === "cust") custForm();
-        if (q === "exp") txForm(null, "expense");
+        if (q === "exp") txForm();
         if (q === "sale") {
           if (!S.products.length) {
             go("products");
@@ -2344,9 +2327,10 @@ function viewWallet() {
   const tx = [...m.tx].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   return (
     seg +
-    `<div class="hero" style="background:linear-gradient(135deg,#0f766e,#14b8a6 50%,#4cc9f0)"><div class="lbl">${t("balance")}</div><div class="big">${signed(balance())}</div>${m2(Math.abs(balance()))}<div class="row"><button data-nav="debt" class="pill"><span>${t("debts")}</span><b>${owed(debtsTotal())}</b></button><div class="pill"><span>${t("stockValue")}</span><b>${money(S.products.reduce((a, p) => a + num(p.buy) * num(p.stock), 0))}</b></div></div></div>
+    `<div class="hero hero-wallet"><div class="lbl">${t("balance")}</div><div class="big">${signed(balance())}</div>${m2(Math.abs(balance()))}<div class="row"><button data-nav="debt" class="pill"><span>${t("debts")}</span><b>${owed(debtsTotal())}</b></button><div class="pill"><span>${t("stockValue")}</span><b>${money(S.products.reduce((a, p) => a + num(p.buy) * num(p.stock), 0))}</b></div></div></div>
   <div class="month-nav"><button class="icon-btn" data-mn="-1">${I(S.settings.lang === "ar" ? "chevR" : "chevL")}</button><b>${mName}</b><button class="icon-btn" data-mn="1">${I(S.settings.lang === "ar" ? "chevL" : "chevR")}</button></div>
-  <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><div class="stat" style="display:block"><span>${t("revenue")}</span><b class="ltr" style="font-size:16px">${earned(m.rev)}</b></div><div class="stat" style="display:block"><span>${t("costs")}</span><b class="ltr" style="font-size:16px">${owed(m.cost)}</b></div><div class="stat" style="display:block"><span>${t("net")}</span><b class="ltr" style="font-size:16px">${signed(m.net)}</b></div></div>
+  <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><div class="stat" style="display:block"><span>${t("revenue")}</span><b class="ltr" style="font-size:16px">${earned(m.rev)}</b></div><div class="stat" style="display:block"><span>${t("costs")}</span><b class="ltr" style="font-size:16px">${owed(m.cost)}</b></div><div class="stat" style="display:block"><span>${t("net")}</span><b class="ltr" style="font-size:16px">${profit(m.net)}</b></div></div>
+  ${toCover(m.net)}
   ${
     Object.keys(cats).length
       ? `<div class="card"><div style="font-weight:800;margin-bottom:4px">${t("byCat")}</div>${Object.entries(
@@ -2360,7 +2344,7 @@ function viewWallet() {
           .join("")}</div>`
       : ""
   }
-  <div class="sec-title"><h3>${t("transactions")}</h3><button class="link" id="addTx">+ ${t("newTx")}</button></div>
+  <div class="sec-title"><h3>${t("transactions")}</h3><button class="link" id="addTx">+ ${t("expense")}</button></div>
   ${tx.map((x) => `<button class="item" data-tx="${x.id}"><div class="av" style="background:${colr[x.category] || "#888"}">${I(x.type === "in" ? "down" : "up", "width=20 height=20")}</div><div class="mid"><div class="t">${esc(x.note || t("cat_" + x.category))}</div><div class="st">${t("cat_" + x.category)} · ${fmtDate(x.date)}${x.by && x.by !== S.settings.userName ? " · 👤 " + esc(x.by) : ""}</div></div><div class="end amt" style="color:${x.type === "in" ? "var(--ok)" : "var(--bad)"}">${money(Math.abs(x.amount))}</div></button>`).join("") || empty("wallet")}`
   );
 }
@@ -2489,7 +2473,7 @@ function openSettings() {
   <div class="btns"><button class="btn ghost" id="expB">${I("up")} ${t("export")}</button><button class="btn ghost" id="impB">${I("down")} ${t("import")}</button></div>
   <button class="btn ghost" id="clnB" style="margin-top:10px">${I("trash")} ${t("cleanup")}</button>
   <button class="btn danger" id="rstB" style="margin-top:10px">${I("trash")} ${t("reset")}</button>
-  <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:14px">Raseed · ${esc(s.bizName || t("company"))} · ${t("version")} 5.5</div>`,
+  <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:14px">Raseed · ${esc(s.bizName || t("company"))} · ${t("version")} 5.7</div>`,
     null,
   );
   const sb = document.getElementById("pgBody");
@@ -3626,7 +3610,7 @@ function viewReports() {
         `<button data-rp="${k}" class="${UI.rp === k ? "on" : ""}" style="${UI.rp === k ? "background:var(--text);color:var(--bg)" : ""}">${l}</button>`,
     )
     .join("")}</div>`;
-  const kpi = `<div class="kpi"><div class="stat"><span>${t("revenue")}</span><b class="ltr" style="font-size:20px">${money(tot.rev)}</b>${delta(tot.rev, prev.rev)}</div><div class="stat"><span>${t("net")}</span><b class="ltr" style="font-size:20px">${signed(tot.net)}</b>${delta(tot.net, prev.net)}</div></div>`;
+  const kpi = `<div class="kpi"><div class="stat"><span>${t("revenue")}</span><b class="ltr" style="font-size:20px">${money(tot.rev)}</b>${delta(tot.rev, prev.rev)}</div><div class="stat"><span>${t("net")}</span><b class="ltr" style="font-size:20px">${profit(tot.net)}</b>${delta(Math.max(0, tot.net), Math.max(0, prev.net))}</div></div>${toCover(tot.net)}`;
   // grouped bar chart
   const VW = 340,
     VH = 190,
@@ -3666,7 +3650,7 @@ function viewReports() {
     <div class="legend"><span><i style="background:var(--c1)"></i>${t("revenue")}</span><span><i style="background:var(--c2)"></i>${t("costs")}</span></div>
     ${
       UI.rTable
-        ? `<table class="tbl"><tr><th>${t("month")}</th><th class="n">${t("revenue")}</th><th class="n">${t("costs")}</th><th class="n">${t("net")}</th></tr>${stats.map((x) => `<tr><td>${mLabel(x.m, true)}</td><td class="n">${money(x.rev)}</td><td class="n">${money(x.cost)}</td><td class="n">${signed(x.net)}</td></tr>`).join("")}</table>`
+        ? `<table class="tbl"><tr><th>${t("month")}</th><th class="n">${t("revenue")}</th><th class="n">${t("costs")}</th><th class="n">${t("net")}</th></tr>${stats.map((x) => `<tr><td>${mLabel(x.m, true)}</td><td class="n">${money(x.rev)}</td><td class="n">${money(x.cost)}</td><td class="n">${profit(x.net)}</td></tr>`).join("")}</table>`
         : `<div class="chart" id="rChart" style="direction:ltr">${svg}<div class="tip" id="rTip"></div></div>`
     }</div>`;
   // by service
@@ -3710,7 +3694,7 @@ function viewReports() {
     ? `<div class="card"><b>${t("accProfit")}</b><table class="tbl" style="margin-top:6px"><tr><th>${t("account")}</th><th class="n">${t("cost")}</th><th class="n">${t("revenue")}</th><th class="n">${t("profit")}</th></tr>${accs
         .map((a) => {
           const u = accUsage(a);
-          return `<tr><td>${esc(svc(a.serviceId).name)} · ${esc(a.label)}</td><td class="n">${money(a.cost)}</td><td class="n">${money(u.rev)}</td><td class="n" >${signed(u.profit)}</td></tr>`;
+          return `<tr><td>${esc(svc(a.serviceId).name)} · ${esc(a.label)}</td><td class="n">${money(a.cost)}</td><td class="n">${money(u.rev)}</td><td class="n" >${profit(u.profit)}</td></tr>`;
         })
         .join("")}</table></div>`
     : "";
@@ -3739,7 +3723,7 @@ function bindReports() {
   const show = (r) => {
     const i = +r.dataset.i;
     const x = UI._rStats[i];
-    tip.innerHTML = `<div>${mLabel(x.m, true)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c1)"></i> ${t("revenue")}: ${money(x.rev)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c2)"></i> ${t("costs")}: ${money(x.cost)}</div><div>${t("net")}: ${signed(x.net)}</div>`;
+    tip.innerHTML = `<div>${mLabel(x.m, true)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c1)"></i> ${t("revenue")}: ${money(x.rev)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c2)"></i> ${t("costs")}: ${money(x.cost)}</div><div>${t("net")}: ${profit(x.net)}</div>`;
     const cr = ch.getBoundingClientRect(),
       rr = r.getBoundingClientRect();
     tip.classList.add("on");

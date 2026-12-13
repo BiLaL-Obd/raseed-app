@@ -2112,18 +2112,47 @@ i.v.pos {
 i.v.neg {
   color: var(--bad);
 }
-/* on the coloured hero, red/green sit on white so they stay readable */
-.hero i.v.pos,
-.hero i.v.neg {
-  background: #fff;
-  border-radius: 9px;
-  padding: 0 7px;
+/* hero: deep night card, so red and green read without any white box */
+.hero {
+  background:
+    radial-gradient(120% 95% at 100% 0%, rgba(124, 92, 255, 0.55), transparent 62%),
+    radial-gradient(95% 85% at 0% 100%, rgba(76, 201, 240, 0.3), transparent 65%),
+    #13162e;
+  border: 1px solid rgba(150, 130, 255, 0.32);
+  box-shadow: 0 16px 34px rgba(30, 20, 90, 0.35);
+}
+.hero.hero-wallet {
+  background:
+    radial-gradient(120% 95% at 100% 0%, rgba(20, 184, 166, 0.5), transparent 62%),
+    radial-gradient(95% 85% at 0% 100%, rgba(76, 201, 240, 0.26), transparent 65%),
+    #0f1c2b;
+  border-color: rgba(45, 212, 191, 0.3);
+}
+.hero:after {
+  background: rgba(255, 255, 255, 0.05);
+}
+.hero .pill {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 .hero i.v.pos {
-  color: #15803d;
+  color: #4ade80;
 }
-.hero i.v.neg {
-  color: #dc2626;
+.hero i.v.neg,
+.hero .to-cover i.v.neg {
+  color: #ff7b7b;
+}
+.to-cover {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 0 2px 12px;
+}
+.hero .to-cover {
+  position: relative;
+  z-index: 1;
+  color: #c7caf0;
+  margin: 10px 2px 0;
 }
 
 /* clickable numbers */
