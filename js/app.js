@@ -280,10 +280,13 @@ const signed = (n) => tone(n, num(n) < 0 ? "neg" : "pos");
 const owed = (n) => tone(n, "neg");
 const earned = (n) => tone(n, "pos");
 const profit = (n) => earned(Math.max(0, num(n)));
-const toCover = (n, key = "toCover") =>
+const toCover = (n, key = "toCoverCost") =>
   Math.round(num(n) * 100) < 0
     ? `<div class="to-cover">${t(key, { v: `<i class="v neg">${money(-num(n))}</i>` })}</div>`
     : "";
+const costLine = (m) =>
+  (m.cost ? `<div class="to-cover">${t("monthCostLine", { v: `<i class="v">${money(m.cost)}</i>` })}</div>` : "") +
+  toCover(m.net);
 function fmtDate(s) {
   if (!s) return "—";
   if (s >= NOEND) return t("noEnd");
@@ -335,16 +338,31 @@ function addTx(type, amount, category, note, date, meta) {
     ...(meta || {}),
   });
 }
-function balance() {
-  return S.tx.reduce((a, x) => a + (x.type === "in" ? x.amount : -x.amount), 0);
+// "memo" records hold what a sale cost: they count in profit, never in the balance
+const cashOf = (x) => (x.type === "in" ? x.amount : x.type === "out" ? -x.amount : 0);
+const addCost = (amount, ref, note, date, period) =>
+  addTx("memo", amount, "subcost", note, date, { ref, period });
+const periodOf = (s) => (s.history || []).length || 1;
+const costRec = (s) => S.tx.find((x) => x.category === "subcost" && x.ref === s.id && x.period === periodOf(s));
+// deleting a subscription drops its cost only if nothing was ever paid for it
+function dropUnpaidCost(ids) {
+  const paid = new Set(S.tx.filter((x) => x.category === "sub").map((x) => x.ref));
+  S.tx = S.tx.filter((x) => !(x.category === "subcost" && ids.includes(x.ref) && !paid.has(x.ref)));
 }
-const REV = ["sub", "sale", "income"],
-  COST = ["account", "stock", "expense"];
+function balance() {
+  return S.tx.reduce((a, x) => a + cashOf(x), 0);
+}
+const REV = ["sub", "sale", "income"];
 function monthStats(m) {
   const tx = S.tx.filter((x) => x.date.slice(0, 7) === m);
-  const rev = tx.filter((x) => REV.includes(x.category)).reduce((a, x) => a + x.amount, 0);
-  const cost = tx.filter((x) => COST.includes(x.category)).reduce((a, x) => a + x.amount, 0);
-  return { tx, rev, cost, net: rev - cost };
+  const sum = (list, get = (x) => x.amount) => list.reduce((a, x) => a + get(x), 0);
+  const rev = sum(tx.filter((x) => REV.includes(x.category)));
+  const topup = sum(tx.filter((x) => x.category === "expense"));
+  // packages bought + cost of single subscriptions + buy price of sold products
+  const cost =
+    sum(tx.filter((x) => x.category === "account" || x.category === "subcost")) +
+    sum(tx.filter((x) => x.category === "sale"), (x) => num(x.costBasis));
+  return { tx, rev, topup, cost, net: rev - cost };
 }
 const paidOf = (s) =>
   S.tx
@@ -951,6 +969,7 @@ function subForm(sub, preset = {}) {
     { k: "qty", label: t("qty"), type: "number" },
     { k: "price", label: t("price"), type: "number", req: true, half: isNew },
     ...(isNew ? [{ k: "paidNow", label: t("paidNow"), type: "number", half: true }] : []),
+    { k: "cost", label: t("myCost"), type: "number" },
     { k: "start", label: t("start"), type: "date", half: true },
     { k: "dur", label: t("duration"), type: "select", options: durOpts(true), half: true },
     { k: "end", label: t("end"), type: "date" },
@@ -960,6 +979,7 @@ function subForm(sub, preset = {}) {
     ...sub,
     dur: isNew ? "1" : sub.end >= NOEND ? "none" : "c",
     paidNow: 0,
+    cost: (!isNew && costRec(sub)?.amount) || "",
     end: sub.end && sub.end < NOEND ? sub.end : addMonths(sub.start || today(), 1),
   };
   const oc = (frm, k) => {
@@ -1039,6 +1059,7 @@ function subForm(sub, preset = {}) {
     }
     const a = acc(g("accountId").value);
     show("accountId", !!frm.__pkShow);
+    show("cost", !a); // a package already has its own cost
     g("serviceId").disabled = lockedPk && !!a;
     g("accountId").disabled = lockedPk && !!a;
     lab("serviceId", lockedPk && !!a);
@@ -1262,6 +1283,8 @@ function subForm(sub, preset = {}) {
         o.charges = o.price;
         o.history = [{ date: today(), start: o.start, end: o.end, price: o.price }];
         S.subs.push(o);
+        if (!o.accountId && num(v.cost) > 0)
+          addCost(v.cost, o.id, `${cust(cid).name} · ${svc(o.serviceId).name}`, null, 1);
         const pn = Math.min(num(v.paidNow), o.price);
         if (pn > 0)
           addTx("in", pn, "sub", `${cust(cid).name} · ${svc(o.serviceId).name}${v.__note("paidNow")}`, null, {
@@ -1273,12 +1296,19 @@ function subForm(sub, preset = {}) {
         const dp = o.price - num(sub.price);
         Object.assign(sub, o);
         sub.charges = chargesOf(sub) + dp;
+        const rec = costRec(sub),
+          c = sub.accountId ? 0 : num(v.cost);
+        if (rec && c > 0) rec.amount = c;
+        else if (rec) S.tx = S.tx.filter((x) => x !== rec);
+        else if (c > 0)
+          addCost(c, sub.id, `${cust(cid).name} · ${svc(o.serviceId).name}`, sub.history?.at(-1)?.date, periodOf(sub));
       }
     },
     onDelete: isNew
       ? null
       : () => {
           S.subs = S.subs.filter((x) => x.id !== sub.id);
+          dropUnpaidCost([sub.id]);
         },
   });
 }
@@ -1295,9 +1325,10 @@ function renewSub(s) {
         half: true,
       },
       { k: "price", label: t("price"), type: "number", half: true },
+      ...(s.accountId ? [] : [{ k: "cost", label: t("myCost"), type: "number" }]),
       { k: "paidNow", label: t("paidNow"), type: "number" },
     ],
-    data: { months: "1", price: s.price, paidNow: 0 },
+    data: { months: "1", price: s.price, paidNow: 0, cost: costRec(s)?.amount || "" },
     onSubmit: (v) => {
       const base = daysLeft(s.end) >= 0 ? s.end : today();
       const ns = daysLeft(s.end) >= 0 ? s.start : today();
@@ -1306,6 +1337,8 @@ function renewSub(s) {
       s.price = num(v.price);
       s.charges = chargesOf(s) + s.price;
       (s.history = s.history || []).push({ date: today(), start: base, end: s.end, price: s.price });
+      if (num(v.cost) > 0)
+        addCost(v.cost, s.id, `${cust(s.customerId).name} · ${svc(s.serviceId).name}`, null, periodOf(s));
       const pn = num(v.paidNow);
       if (pn > 0)
         addTx(
@@ -1466,6 +1499,7 @@ function accForm(a, opt = {}) {
         S.accounts.push(o);
         if (v.deduct && o.cost > 0)
           addTx("out", o.cost, "account", `${svc(o.serviceId).name} · ${o.label}${v.__note("cost")}`);
+        else if (o.cost > 0) addCost(o.cost, o.id, `${svc(o.serviceId).name} · ${o.label}`);
         if (opt.onSaved) setTimeout(() => opt.onSaved(o), 0);
       } else Object.assign(a, o);
     },
@@ -1502,6 +1536,7 @@ function renewAcc(a) {
       a.cost = num(v.cost);
       if (v.deduct && a.cost > 0)
         addTx("out", a.cost, "account", `${t("renew")} · ${svc(a.serviceId).name} · ${a.label}`);
+      else if (a.cost > 0) addCost(a.cost, a.id, `${svc(a.serviceId).name} · ${a.label}`);
     },
   });
 }
@@ -1544,8 +1579,8 @@ const canContacts = () => {
 function deleteCustomer(c, after) {
   const subs = S.subs.filter((x) => x.customerId === c.id);
   const ids = new Set(subs.map((x) => x.id));
-  const txs = S.tx.filter((x) => (x.ref && ids.has(x.ref)) || x.cid === c.id);
-  const sum = txs.reduce((a, x) => a + (x.type === "in" ? x.amount : -x.amount), 0);
+  const txs = S.tx.filter((x) => x.type !== "memo" && ((x.ref && ids.has(x.ref)) || x.cid === c.id));
+  const sum = txs.reduce((a, x) => a + cashOf(x), 0);
   openSheet(`<h2>${I("trash", "width=22 height=22")} ${esc(t("delCustQ", { n: c.name }))}</h2><div class="note">${t("delCustInfo", { s: subs.length, t: txs.length, v: '<bdi dir="ltr">' + money(sum) + "</bdi>" })}</div>
    <button class="btn ghost" id="dcKeep">${I("trash")} ${t("delCustKeep")}</button><div class="hint" style="margin:6px 2px 12px">${t("delCustKeepH")}</div>
    ${txs.length ? `<button class="btn danger" id="dcAll">${I("trash")} ${t("delCustAll")}</button><div class="hint" style="margin:6px 2px 12px">${t("delCustAllH", { v: '<bdi dir="ltr">' + money(sum) + "</bdi>" })}</div>` : ""}
@@ -1555,8 +1590,8 @@ function deleteCustomer(c, after) {
     S.subs = S.subs.filter((x) => x.customerId !== c.id);
     if (withTx) {
       const tx = new Set(txs.map((x) => x.id));
-      S.tx = S.tx.filter((x) => !tx.has(x.id));
-    }
+      S.tx = S.tx.filter((x) => !tx.has(x.id) && !(x.category === "subcost" && ids.has(x.ref)));
+    } else dropUnpaidCost([...ids]);
     save();
     closeSheet();
     after && after();
@@ -1807,6 +1842,7 @@ function bindSubActions(root) {
           if (a === "del")
             confirmBox(t("delSubQ", { n: cust(s.customerId).name }), () => {
               S.subs = S.subs.filter((x) => x.id !== s.id);
+              dropUnpaidCost([s.id]);
               save();
               render();
               toast(t("deleted"));
@@ -2017,7 +2053,7 @@ function viewHome() {
     .slice(0, 6);
   return `
   ${iosHint()}${backupBanner()}<div class="hero"><button data-nav="wallet" class="hero-main"><span class="lbl">${t("balance")}</span><span class="big">${signed(balance())}</span>${m2(Math.abs(balance()))}</button>
-   <div class="row"><button data-nav="wallet" class="pill"><span>${t("monthRevenue")}</span><b>${earned(m.rev)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthCosts")}</span><b>${owed(m.cost)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthProfit")}</span><b>${profit(m.net)}</b></button></div>${toCover(m.net)}</div>
+   <div class="row"><button data-nav="wallet" class="pill"><span>${t("monthRevenue")}</span><b>${earned(m.rev)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthCosts")}</span><b>${owed(m.topup)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthProfit")}</span><b>${profit(m.net)}</b></button></div>${costLine(m)}</div>
   <div class="qa">
    <button data-qa="sub"><div class="ic" style="background:#7c5cff22;color:#7c5cff">${I("subs")}</div>${t("addSub")}</button>
    <button data-qa="cust"><div class="ic" style="background:#0ea5e922;color:#0ea5e9">${I("user")}</div>${t("addCust")}</button>
@@ -2309,7 +2345,8 @@ function viewWallet() {
     { month: "long", year: "numeric" },
   );
   const cats = {};
-  m.tx.forEach((x) => {
+  const moves = m.tx.filter((x) => x.type !== "memo");
+  moves.forEach((x) => {
     cats[x.category] = (cats[x.category] || 0) + x.amount;
   });
   const mx = Math.max(1, ...Object.values(cats));
@@ -2324,13 +2361,13 @@ function viewWallet() {
     deposit: "#14b8a6",
     withdraw: "#94a3b8",
   };
-  const tx = [...m.tx].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  const tx = [...moves].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   return (
     seg +
     `<div class="hero hero-wallet"><div class="lbl">${t("balance")}</div><div class="big">${signed(balance())}</div>${m2(Math.abs(balance()))}<div class="row"><button data-nav="debt" class="pill"><span>${t("debts")}</span><b>${owed(debtsTotal())}</b></button><div class="pill"><span>${t("stockValue")}</span><b>${money(S.products.reduce((a, p) => a + num(p.buy) * num(p.stock), 0))}</b></div></div></div>
   <div class="month-nav"><button class="icon-btn" data-mn="-1">${I(S.settings.lang === "ar" ? "chevR" : "chevL")}</button><b>${mName}</b><button class="icon-btn" data-mn="1">${I(S.settings.lang === "ar" ? "chevL" : "chevR")}</button></div>
-  <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><div class="stat" style="display:block"><span>${t("revenue")}</span><b class="ltr" style="font-size:16px">${earned(m.rev)}</b></div><div class="stat" style="display:block"><span>${t("costs")}</span><b class="ltr" style="font-size:16px">${owed(m.cost)}</b></div><div class="stat" style="display:block"><span>${t("net")}</span><b class="ltr" style="font-size:16px">${profit(m.net)}</b></div></div>
-  ${toCover(m.net)}
+  <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><div class="stat" style="display:block"><span>${t("revenue")}</span><b class="ltr" style="font-size:16px">${earned(m.rev)}</b></div><div class="stat" style="display:block"><span>${t("expense")}</span><b class="ltr" style="font-size:16px">${owed(m.topup)}</b></div><div class="stat" style="display:block"><span>${t("net")}</span><b class="ltr" style="font-size:16px">${profit(m.net)}</b></div></div>
+  ${costLine(m)}
   ${
     Object.keys(cats).length
       ? `<div class="card"><div style="font-weight:800;margin-bottom:4px">${t("byCat")}</div>${Object.entries(
@@ -2473,7 +2510,7 @@ function openSettings() {
   <div class="btns"><button class="btn ghost" id="expB">${I("up")} ${t("export")}</button><button class="btn ghost" id="impB">${I("down")} ${t("import")}</button></div>
   <button class="btn ghost" id="clnB" style="margin-top:10px">${I("trash")} ${t("cleanup")}</button>
   <button class="btn danger" id="rstB" style="margin-top:10px">${I("trash")} ${t("reset")}</button>
-  <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:14px">Raseed · ${esc(s.bizName || t("company"))} · ${t("version")} 5.7</div>`,
+  <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:14px">Raseed · ${esc(s.bizName || t("company"))} · ${t("version")} 5.8</div>`,
     null,
   );
   const sb = document.getElementById("pgBody");
@@ -3917,7 +3954,7 @@ function openCleanup() {
           aI = rm(pl.acc),
           nI = rm(pl.notes),
           cI = rm(pl.cust);
-        const net = pl.tx.reduce((a, x) => a + (x.type === "in" ? x.amount : -x.amount), 0);
+        const net = pl.tx.reduce((a, x) => a + cashOf(x), 0);
         S.subs = S.subs.filter((r) => !sI.has(r.id));
         S.tx = S.tx.filter((r) => !tI.has(r.id));
         S.accounts = S.accounts.filter((r) => !aI.has(r.id));
