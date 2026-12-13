@@ -2098,3 +2098,110 @@ details.help[open] summary:after {
 .pk-empty span {
   color: var(--primary);
 }
+
+/* coloured amounts (instead of a minus sign) */
+i.v {
+  font-style: normal;
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+i.v.pos {
+  color: var(--ok);
+}
+i.v.neg {
+  color: var(--bad);
+}
+/* on the coloured hero, red/green sit on white so they stay readable */
+.hero i.v.pos,
+.hero i.v.neg {
+  background: #fff;
+  border-radius: 9px;
+  padding: 0 7px;
+}
+.hero i.v.pos {
+  color: #15803d;
+}
+.hero i.v.neg {
+  color: #dc2626;
+}
+
+/* clickable numbers */
+.hero-main,
+.hero button.pill {
+  color: #fff;
+  text-align: start;
+  position: relative;
+  z-index: 1;
+}
+.hero-main {
+  display: block;
+  width: 100%;
+  padding: 0;
+}
+.hero-main > span {
+  display: block;
+}
+.hero button.pill {
+  min-width: 0;
+}
+button.stat {
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+}
+.debt-card {
+  margin-top: 12px;
+  margin-bottom: 10px;
+}
+button.stat:active,
+.hero button:active {
+  transform: scale(0.97);
+}
+.debt-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 800;
+  font-size: 17px;
+}
+
+a.btn {
+  text-decoration: none;
+}
+.btn.wa-send {
+  background: #128c4a;
+}
+
+/* long shop names in the header */
+.top h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* date fields on phones: iOS gives them a fixed width that overflows */
+.row2 {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.row2 > * {
+  min-width: 0;
+}
+.f input[type="date"],
+.f input[type="datetime-local"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 48px;
+}
+.f input::-webkit-date-and-time-value {
+  margin: 0;
+  text-align: start;
+}
+@media (max-width: 360px) {
+  .row2:has(input[type="date"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

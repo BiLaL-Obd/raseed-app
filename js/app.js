@@ -273,6 +273,12 @@ function money(n) {
   const sign = n < 0 ? "-" : "";
   return c === "$" || c === "€" || c === "£" ? `${sign}${c}${s}` : `${sign}${s} ${c}`;
 }
+// Signed amounts: no minus sign. Red = negative, normal = zero, green = profit
+const tone = (value, cls) =>
+  `<i class="v ${Math.round(num(value) * 100) ? cls : ""}">${money(Math.abs(num(value)))}</i>`;
+const signed = (n) => tone(n, num(n) < 0 ? "neg" : "pos");
+const owed = (n) => tone(n, "neg");
+const earned = (n) => tone(n, "pos");
 function fmtDate(s) {
   if (!s) return "—";
   if (s >= NOEND) return t("noEnd");
@@ -402,13 +408,26 @@ function fillSample(txt) {
     .replaceAll("{due}", money(2))
     .replaceAll("{business}", S.settings.bizName || "Digital TopUP");
 }
-function waLink(phone, text) {
-  let p = String(phone || "").replace(/[^\d+]/g, "");
+const isPhone = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+// on phones the app link opens in place; on computers WhatsApp Web opens in a new tab
+const WA_T = isPhone ? "" : ' target="_blank" rel="noopener"';
+function waPhone(phone) {
+  let p = String(phone || "")
+    .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => d.charCodeAt(0) & 15) // Arabic digits
+    .replace(/[^\d+]/g, "");
   if (p.startsWith("+")) p = p.slice(1);
   else if (p.startsWith("00")) p = p.slice(2);
   else if (p.startsWith("0") && p.length <= 9) p = "961" + p.slice(1);
   else if (p.length <= 8 && p.length >= 7) p = "961" + p;
-  return `https://wa.me/${p}?text=${encodeURIComponent(text)}`;
+  p = p.replace(/\+/g, "");
+  return p.startsWith("9610") ? "961" + p.slice(4) : p;
+}
+function waLink(phone, text) {
+  const p = waPhone(phone),
+    q = encodeURIComponent(text);
+  return isPhone
+    ? `whatsapp://send?${p ? `phone=${p}&` : ""}text=${q}`
+    : `https://wa.me/${p}?text=${q}`;
 }
 function accUsage(a) {
   const subs = S.subs.filter((s) => s.accountId === a.id && status(s.end) !== "expired");
@@ -1598,8 +1617,8 @@ function custDetail(c) {
   const debt = subs.reduce((a, s) => a + dueOf(s), 0);
   const paidTot = subs.reduce((a, s) => a + paidOf(s), 0);
   openSheet(`<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px"><div class="av" style="background:linear-gradient(135deg,var(--primary),var(--primary2));width:56px;height:56px;font-size:20px">${esc(initials(c.name))}</div><div style="flex:1"><h2 style="margin:0">${esc(c.name)}</h2><div class="st ltr" style="color:var(--muted);font-weight:600">${esc(c.phone || "")}</div></div></div>
-  <div class="card" style="box-shadow:none"><div class="kv"><span>${t("subscriptions")}</span><b>${subs.length}</b></div><div class="kv"><span>${t("totalPaid")}</span><b class="ltr">${money(paidTot)}</b></div><div class="kv"><span>${t("debt")}</span><b class="ltr" style="color:${debt ? "var(--bad)" : "inherit"}">${money(debt)}</b></div>${c.notes ? `<div class="kv"><span>${t("notes")}</span><b>${esc(c.notes)}</b></div>` : ""}</div>
-  <div class="mini-acts" style="margin-bottom:14px">${c.phone ? `<a href="${waLink(c.phone, "")}" target="_blank" class="wa">${I("wa")} WhatsApp</a><a href="tel:${esc(c.phone)}">${I("phone")} ${t("call")}</a>` : ""}<button id="cdEdit">${I("edit")} ${t("edit")}</button><button id="cdAdd">${I("plus")} ${t("addSub")}</button><button id="cdDel" style="color:var(--bad)" aria-label="delete">${I("trash")}</button></div>
+  <div class="card" style="box-shadow:none"><div class="kv"><span>${t("subscriptions")}</span><b>${subs.length}</b></div><div class="kv"><span>${t("totalPaid")}</span><b class="ltr">${money(paidTot)}</b></div><div class="kv"><span>${t("debt")}</span><b>${owed(debt)}</b></div>${c.notes ? `<div class="kv"><span>${t("notes")}</span><b>${esc(c.notes)}</b></div>` : ""}</div>
+  <div class="mini-acts" style="margin-bottom:14px">${c.phone ? `<a href="${waLink(c.phone, "")}"${WA_T} class="wa">${I("wa")} WhatsApp</a><a href="tel:${esc(c.phone)}">${I("phone")} ${t("call")}</a>` : ""}<button id="cdEdit">${I("edit")} ${t("edit")}</button><button id="cdAdd">${I("plus")} ${t("addSub")}</button><button id="cdDel" style="color:var(--bad)" aria-label="delete">${I("trash")}</button></div>
   <div id="cdSubs">${subs.map(subCard).join("") || `<div class="empty">${t("noData")}</div>`}</div>`);
   document.getElementById("cdEdit").onclick = () => custForm(c);
   document.getElementById("cdDel").onclick = () => deleteCustomer(c);
@@ -1853,7 +1872,7 @@ function accCard(a) {
    ${unlinked ? `<button class="btn ghost" data-act="link" style="margin-top:12px">${t("linkSubs", { n: unlinked })}</button>` : ""}
    <div class="row2" style="margin-top:12px;gap:8px">
     <div class="stat" style="padding:9px 10px"><div><span>${t("cost")} / ${t("revenue")}</span><b class="ltr" style="font-size:15px">${money(a.cost)} / ${money(u.rev)}</b></div></div>
-    <div class="stat" style="padding:9px 10px"><div><span>${t("profit")}</span><b class="ltr" style="color:${u.profit >= 0 ? "var(--ok)" : "var(--bad)"}">${money(u.profit)}</b></div></div></div>
+    <div class="stat" style="padding:9px 10px"><div><span>${t("profit")}</span><b class="ltr" >${signed(u.profit)}</b></div></div></div>
    <div class="mini-acts"><button data-act="add">${I("plus")} ${t("customer")}</button><button data-act="msg" class="wa">${I("mega")}</button>${a.end && a.end < NOEND ? `<button data-act="renew">${I("renew")} ${t("renew")}</button>` : ""}<button data-act="edit">${I("edit")}</button><button data-act="del" aria-label="delete" style="color:var(--bad)">${I("trash")}</button></div></div>`;
 }
 function accMini(a) {
@@ -2014,18 +2033,19 @@ function viewHome() {
     .sort((a, b) => a.end.localeCompare(b.end))
     .slice(0, 6);
   return `
-  ${iosHint()}${backupBanner()}<div class="hero"><div class="lbl">${t("balance")}</div><div class="big">${money(balance())}</div>${m2(balance())}
-   <div class="row"><div class="pill"><span>${t("monthRevenue")}</span><b>${money(m.rev)}</b></div><div class="pill"><span>${t("monthCosts")}</span><b>${money(m.cost)}</b></div><div class="pill"><span>${t("monthProfit")}</span><b>${money(m.net)}</b></div></div></div>
+  ${iosHint()}${backupBanner()}<div class="hero"><button data-nav="wallet" class="hero-main"><span class="lbl">${t("balance")}</span><span class="big">${signed(balance())}</span>${m2(Math.abs(balance()))}</button>
+   <div class="row"><button data-nav="wallet" class="pill"><span>${t("monthRevenue")}</span><b>${earned(m.rev)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthCosts")}</span><b>${owed(m.cost)}</b></button><button data-nav="wallet" class="pill"><span>${t("monthProfit")}</span><b>${signed(m.net)}</b></button></div></div>
   <div class="qa">
    <button data-qa="sub"><div class="ic" style="background:#7c5cff22;color:#7c5cff">${I("subs")}</div>${t("addSub")}</button>
    <button data-qa="cust"><div class="ic" style="background:#0ea5e922;color:#0ea5e9">${I("user")}</div>${t("addCust")}</button>
    <button data-qa="sale"><div class="ic" style="background:#22c55e22;color:#22c55e">${I("cart")}</div>${t("addSale")}</button>
    <button data-qa="exp"><div class="ic" style="background:#ef444422;color:#ef4444">${I("down")}</div>${t("addExpense")}</button></div>
-  <div class="grid" style="margin-top:12px">
-   <div class="stat"><div class="ic" style="background:#22c55e22;color:#22c55e">${I("check")}</div><div><b>${act}</b><span>${t("activeSubs")}</span></div></div>
-   <div class="stat"><div class="ic" style="background:#f59e0b22;color:#f59e0b">${I("clock")}</div><div><b>${soon}</b><span>${t("expiring")}</span></div></div>
-   <div class="stat"><div class="ic" style="background:#ef444422;color:#ef4444">${I("alert")}</div><div><b>${exp}</b><span>${t("expired")}</span></div></div>
-   <div class="stat"><div class="ic" style="background:#7c5cff22;color:#7c5cff">${I("cash")}</div><div><b class="ltr">${money(debtsTotal())}</b><span>${t("debts")}</span></div></div></div>
+  <button class="stat debt-card" data-nav="debt"><div class="ic" style="background:#ef444422;color:#ef4444">${I("cash")}</div><div><b>${owed(debtsTotal())}</b><span>${t("debts")} · ${t("debtorsN", { n: debtorCount() })}</span></div></button>
+  <div class="grid">
+   <button class="stat" data-nav="cust"><div class="ic" style="background:#0ea5e922;color:#0ea5e9">${I("users")}</div><div><b>${S.customers.length}</b><span>${t("nav_customers")}</span></div></button>
+   <button class="stat" data-nav="active"><div class="ic" style="background:#22c55e22;color:#22c55e">${I("check")}</div><div><b>${act}</b><span>${t("activeSubs")}</span></div></button>
+   <button class="stat" data-nav="soon"><div class="ic" style="background:#f59e0b22;color:#f59e0b">${I("clock")}</div><div><b>${soon}</b><span>${t("expiring")}</span></div></button>
+   <button class="stat" data-nav="expired"><div class="ic" style="background:#ef444422;color:#ef4444">${I("alert")}</div><div><b>${exp}</b><span>${t("expired")}</span></div></button></div>
   <div class="sec-title"><h3>${t("services")}</h3></div>
   <div class="svc-row">${S.services
     .map((s) => {
@@ -2171,10 +2191,16 @@ function bindSubs() {
 }
 function viewCustomers() {
   const q = UI.q.toLowerCase();
+  const debtOf = (c) => S.subs.filter((s) => s.customerId === c.id).reduce((a, s) => a + dueOf(s), 0);
   const list = S.customers
     .filter((c) => !q || c.name.toLowerCase().includes(q) || (c.phone || "").includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .filter((c) => !UI.custDebt || debtOf(c) > 0)
+    .sort((a, b) => (UI.custDebt ? debtOf(b) - debtOf(a) : a.name.localeCompare(b.name)));
+  const chip = (on, v, label) =>
+    `<button data-cd="${v}" class="${on ? "on" : ""}" style="${on ? "background:var(--primary)" : ""}">${label}</button>`;
   return `<div class="search">${I("search")}<input id="q" placeholder="${t("search")}" value="${esc(UI.q)}"></div>
+  <div class="chips">${chip(!UI.custDebt, "", `${t("allCust")} (${S.customers.length})`)}${chip(UI.custDebt, "1", `${t("debtors")} (${debtorCount()})`)}</div>
+  ${UI.custDebt ? `<div class="card debt-total"><span>${t("debts")}</span><b>${owed(debtsTotal())}</b></div>` : ""}
   ${
     list
       .map((c) => {
@@ -2189,6 +2215,13 @@ function viewCustomers() {
 }
 function bindCustomers() {
   document.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => custDetail(cust(b.dataset.c))));
+  document.querySelectorAll("[data-cd]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        UI.custDebt = !!b.dataset.cd;
+        render();
+      }),
+  );
   const q = document.getElementById("q");
   if (q)
     q.oninput = () => {
@@ -2311,9 +2344,9 @@ function viewWallet() {
   const tx = [...m.tx].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   return (
     seg +
-    `<div class="hero" style="background:linear-gradient(135deg,#0f766e,#14b8a6 50%,#4cc9f0)"><div class="lbl">${t("balance")}</div><div class="big">${money(balance())}</div>${m2(balance())}<div class="row"><div class="pill"><span>${t("debts")}</span><b>${money(debtsTotal())}</b></div><div class="pill"><span>${t("stockValue")}</span><b>${money(S.products.reduce((a, p) => a + num(p.buy) * num(p.stock), 0))}</b></div></div></div>
+    `<div class="hero" style="background:linear-gradient(135deg,#0f766e,#14b8a6 50%,#4cc9f0)"><div class="lbl">${t("balance")}</div><div class="big">${signed(balance())}</div>${m2(Math.abs(balance()))}<div class="row"><button data-nav="debt" class="pill"><span>${t("debts")}</span><b>${owed(debtsTotal())}</b></button><div class="pill"><span>${t("stockValue")}</span><b>${money(S.products.reduce((a, p) => a + num(p.buy) * num(p.stock), 0))}</b></div></div></div>
   <div class="month-nav"><button class="icon-btn" data-mn="-1">${I(S.settings.lang === "ar" ? "chevR" : "chevL")}</button><b>${mName}</b><button class="icon-btn" data-mn="1">${I(S.settings.lang === "ar" ? "chevL" : "chevR")}</button></div>
-  <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><div class="stat" style="display:block"><span>${t("revenue")}</span><b class="ltr" style="color:var(--ok);font-size:16px">${money(m.rev)}</b></div><div class="stat" style="display:block"><span>${t("costs")}</span><b class="ltr" style="color:var(--bad);font-size:16px">${money(m.cost)}</b></div><div class="stat" style="display:block"><span>${t("net")}</span><b class="ltr" style="font-size:16px">${money(m.net)}</b></div></div>
+  <div class="grid" style="grid-template-columns:1fr 1fr 1fr"><div class="stat" style="display:block"><span>${t("revenue")}</span><b class="ltr" style="font-size:16px">${earned(m.rev)}</b></div><div class="stat" style="display:block"><span>${t("costs")}</span><b class="ltr" style="font-size:16px">${owed(m.cost)}</b></div><div class="stat" style="display:block"><span>${t("net")}</span><b class="ltr" style="font-size:16px">${signed(m.net)}</b></div></div>
   ${
     Object.keys(cats).length
       ? `<div class="card"><div style="font-weight:800;margin-bottom:4px">${t("byCat")}</div>${Object.entries(
@@ -2328,7 +2361,7 @@ function viewWallet() {
       : ""
   }
   <div class="sec-title"><h3>${t("transactions")}</h3><button class="link" id="addTx">+ ${t("newTx")}</button></div>
-  ${tx.map((x) => `<button class="item" data-tx="${x.id}"><div class="av" style="background:${colr[x.category] || "#888"}">${I(x.type === "in" ? "down" : "up", "width=20 height=20")}</div><div class="mid"><div class="t">${esc(x.note || t("cat_" + x.category))}</div><div class="st">${t("cat_" + x.category)} · ${fmtDate(x.date)}${x.by && x.by !== S.settings.userName ? " · 👤 " + esc(x.by) : ""}</div></div><div class="end amt" style="color:${x.type === "in" ? "var(--ok)" : "var(--bad)"}">${x.type === "in" ? "+" : "-"}${money(x.amount)}</div></button>`).join("") || empty("wallet")}`
+  ${tx.map((x) => `<button class="item" data-tx="${x.id}"><div class="av" style="background:${colr[x.category] || "#888"}">${I(x.type === "in" ? "down" : "up", "width=20 height=20")}</div><div class="mid"><div class="t">${esc(x.note || t("cat_" + x.category))}</div><div class="st">${t("cat_" + x.category)} · ${fmtDate(x.date)}${x.by && x.by !== S.settings.userName ? " · 👤 " + esc(x.by) : ""}</div></div><div class="end amt" style="color:${x.type === "in" ? "var(--ok)" : "var(--bad)"}">${money(Math.abs(x.amount))}</div></button>`).join("") || empty("wallet")}`
   );
 }
 function bindWallet() {
@@ -2456,7 +2489,7 @@ function openSettings() {
   <div class="btns"><button class="btn ghost" id="expB">${I("up")} ${t("export")}</button><button class="btn ghost" id="impB">${I("down")} ${t("import")}</button></div>
   <button class="btn ghost" id="clnB" style="margin-top:10px">${I("trash")} ${t("cleanup")}</button>
   <button class="btn danger" id="rstB" style="margin-top:10px">${I("trash")} ${t("reset")}</button>
-  <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:14px">Raseed · by Digital TopUP · ${t("version")} 5.4</div>`,
+  <div style="text-align:center;color:var(--muted);font-size:12px;margin-top:14px">Raseed · ${esc(s.bizName || t("company"))} · ${t("version")} 5.5</div>`,
     null,
   );
   const sb = document.getElementById("pgBody");
@@ -3117,7 +3150,7 @@ function markExt() {
 document.addEventListener(
   "click",
   (e) => {
-    if (e.target.closest && e.target.closest('a[target=_blank],a[href^="tel:"]')) markExt();
+    if (e.target.closest && e.target.closest('a[target=_blank],a[href^="tel:"],a[href^="whatsapp:"]')) markExt();
   },
   true,
 );
@@ -3464,12 +3497,45 @@ async function makeReceipt(s) {
   x.fillText(st.bizNote || t("thanks"), W / 2, H - 110);
   x.font = F(600, 20);
   x.fillStyle = "#9aa0c0";
-  x.fillText("Raseed · Digital TopUP", W / 2, H - 70);
+  x.fillText(st.bizName ? `Raseed · ${st.bizName}` : "Raseed", W / 2, H - 70);
   const url = cv.toDataURL("image/png");
   const fname = `receipt-${no}.png`;
+  const png = await new Promise((r) => cv.toBlob(r, "image/png"));
+  const waText = [
+    `🧾 ${t("receipt")} ${LT(no)}`,
+    st.bizName,
+    "",
+    `${t("customer")}: ${c.name}`,
+    `${t("service")}: ${sv.name}${a ? " · " + a.label : ""}`,
+    s.end < NOEND ? `${t("end")}: ${fmtDate(s.end)}` : "",
+    `${t("price")}: ${LT(money(s.price))}`,
+    `${t("totalPaid")}: ${LT(money(paidOf(s)))}`,
+    `${t("remainingDue")}: ${LT(money(due))}`,
+    "",
+    st.bizNote || t("thanks"),
+  ]
+    .filter((line, i, all) => line || all[i - 1])
+    .join("\n");
+  const toCust = c.phone
+    ? `<a class="btn wa-send" id="rcWa" href="${waLink(c.phone, waText)}"${WA_T}>${I("wa")} ${esc(t("rcSendWa", { name: c.name }))}</a><div class="hint" style="margin-top:8px;text-align:center">${t("rcHint")}</div>`
+    : `<button class="btn" id="rcPhone">${I("phone")} ${t("rcAddPhone")}</button>`;
   openSheet(
-    `<h2>${I("receipt", "width=22 height=22")} ${t("receipt")}</h2><img class="rcpt" src="${url}" alt="receipt"><button class="btn" id="rcShare">${I("share")} ${t("shareImg")}</button><div class="hint" style="margin-top:10px;text-align:center">${t("longPress")}</div>`,
+    `<h2>${I("receipt", "width=22 height=22")} ${t("receipt")}</h2><img class="rcpt" src="${url}" alt="receipt">${toCust}<button class="btn ghost" id="rcShare">${I("share")} ${t("shareImg")}</button><div class="hint" style="margin-top:10px;text-align:center">${t("longPress")}</div>`,
   );
+  const wa = document.getElementById("rcWa");
+  if (wa)
+    wa.onclick = () => {
+      markExt();
+      // also copy the image, so it can be pasted into the chat that opens
+      try {
+        navigator.clipboard
+          .write([new ClipboardItem({ "image/png": png })])
+          .then(() => toast(t("rcCopied")))
+          .catch(() => {});
+      } catch (e) {}
+    };
+  const ph = document.getElementById("rcPhone");
+  if (ph) ph.onclick = () => custForm(c);
   document.getElementById("rcShare").onclick = async () => {
     const C = Cap();
     if (C && C.Filesystem && C.Share) {
@@ -3560,7 +3626,7 @@ function viewReports() {
         `<button data-rp="${k}" class="${UI.rp === k ? "on" : ""}" style="${UI.rp === k ? "background:var(--text);color:var(--bg)" : ""}">${l}</button>`,
     )
     .join("")}</div>`;
-  const kpi = `<div class="kpi"><div class="stat"><span>${t("revenue")}</span><b class="ltr" style="font-size:20px">${money(tot.rev)}</b>${delta(tot.rev, prev.rev)}</div><div class="stat"><span>${t("net")}</span><b class="ltr" style="font-size:20px;color:${tot.net >= 0 ? "var(--ok)" : "var(--bad)"}">${money(tot.net)}</b>${delta(tot.net, prev.net)}</div></div>`;
+  const kpi = `<div class="kpi"><div class="stat"><span>${t("revenue")}</span><b class="ltr" style="font-size:20px">${money(tot.rev)}</b>${delta(tot.rev, prev.rev)}</div><div class="stat"><span>${t("net")}</span><b class="ltr" style="font-size:20px">${signed(tot.net)}</b>${delta(tot.net, prev.net)}</div></div>`;
   // grouped bar chart
   const VW = 340,
     VH = 190,
@@ -3600,7 +3666,7 @@ function viewReports() {
     <div class="legend"><span><i style="background:var(--c1)"></i>${t("revenue")}</span><span><i style="background:var(--c2)"></i>${t("costs")}</span></div>
     ${
       UI.rTable
-        ? `<table class="tbl"><tr><th>${t("month")}</th><th class="n">${t("revenue")}</th><th class="n">${t("costs")}</th><th class="n">${t("net")}</th></tr>${stats.map((x) => `<tr><td>${mLabel(x.m, true)}</td><td class="n">${money(x.rev)}</td><td class="n">${money(x.cost)}</td><td class="n" style="color:${x.net >= 0 ? "var(--ok)" : "var(--bad)"}">${money(x.net)}</td></tr>`).join("")}</table>`
+        ? `<table class="tbl"><tr><th>${t("month")}</th><th class="n">${t("revenue")}</th><th class="n">${t("costs")}</th><th class="n">${t("net")}</th></tr>${stats.map((x) => `<tr><td>${mLabel(x.m, true)}</td><td class="n">${money(x.rev)}</td><td class="n">${money(x.cost)}</td><td class="n">${signed(x.net)}</td></tr>`).join("")}</table>`
         : `<div class="chart" id="rChart" style="direction:ltr">${svg}<div class="tip" id="rTip"></div></div>`
     }</div>`;
   // by service
@@ -3644,7 +3710,7 @@ function viewReports() {
     ? `<div class="card"><b>${t("accProfit")}</b><table class="tbl" style="margin-top:6px"><tr><th>${t("account")}</th><th class="n">${t("cost")}</th><th class="n">${t("revenue")}</th><th class="n">${t("profit")}</th></tr>${accs
         .map((a) => {
           const u = accUsage(a);
-          return `<tr><td>${esc(svc(a.serviceId).name)} · ${esc(a.label)}</td><td class="n">${money(a.cost)}</td><td class="n">${money(u.rev)}</td><td class="n" style="color:${u.profit >= 0 ? "var(--ok)" : "var(--bad)"}">${money(u.profit)}</td></tr>`;
+          return `<tr><td>${esc(svc(a.serviceId).name)} · ${esc(a.label)}</td><td class="n">${money(a.cost)}</td><td class="n">${money(u.rev)}</td><td class="n" >${signed(u.profit)}</td></tr>`;
         })
         .join("")}</table></div>`
     : "";
@@ -3673,7 +3739,7 @@ function bindReports() {
   const show = (r) => {
     const i = +r.dataset.i;
     const x = UI._rStats[i];
-    tip.innerHTML = `<div>${mLabel(x.m, true)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c1)"></i> ${t("revenue")}: ${money(x.rev)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c2)"></i> ${t("costs")}: ${money(x.cost)}</div><div>${t("net")}: ${money(x.net)}</div>`;
+    tip.innerHTML = `<div>${mLabel(x.m, true)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c1)"></i> ${t("revenue")}: ${money(x.rev)}</div><div><i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c2)"></i> ${t("costs")}: ${money(x.cost)}</div><div>${t("net")}: ${signed(x.net)}</div>`;
     const cr = ch.getBoundingClientRect(),
       rr = r.getBoundingClientRect();
     tip.classList.add("on");
@@ -3696,6 +3762,25 @@ function bindReports() {
 }
 
 /* ============ NAV HELPERS ============ */
+const debtorCount = () => S.customers.filter((c) => S.subs.some((s) => s.customerId === c.id && dueOf(s) > 0)).length;
+// Tap a number on the home / wallet screen to open the matching list
+function goNav(k) {
+  UI.q = "";
+  if (k === "wallet") {
+    UI.tab = "wallet";
+    UI.wSeg = "w";
+  } else if (k === "cust" || k === "debt") {
+    UI.tab = "customers";
+    UI.custDebt = k === "debt";
+  } else {
+    UI.tab = "subs";
+    UI.subSeg = "subs";
+    UI.svcFilter = "all";
+    UI.statusFilter = k;
+  }
+  window.scrollTo({ top: 0, behavior: "instant" });
+  render(true);
+}
 const EXTRA = ["messages", "services", "products"];
 function go(tab) {
   if (!EXTRA.includes(UI.tab)) UI.prevTab = UI.tab;
@@ -3728,7 +3813,7 @@ function openMenu() {
     ] || t(k);
   openPage(
     t("menu"),
-    `<div class="menu-grid">${tiles.map(([ic, k, sub, bg]) => `<button class="tile" data-m="${k}"><span class="ib" style="background:${bg}">${I(ic)}</span><span>${lbl(k)}<small>${esc(sub)}</small></span></button>`).join("")}</div><div style="text-align:center;color:var(--muted);font-size:12px;font-weight:700;margin-top:22px">Raseed · ${t("company")}</div>`,
+    `<div class="menu-grid">${tiles.map(([ic, k, sub, bg]) => `<button class="tile" data-m="${k}"><span class="ib" style="background:${bg}">${I(ic)}</span><span>${lbl(k)}<small>${esc(sub)}</small></span></button>`).join("")}</div><div style="text-align:center;color:var(--muted);font-size:12px;font-weight:700;margin-top:22px">Raseed · ${esc(S.settings.bizName || t("company"))}</div>`,
     null,
   );
   document
@@ -4163,7 +4248,7 @@ function pickTpl(s) {
   const rec = dueOf(s) > 0 && status(s.end) === "active" ? "debt" : "rem";
   const list = [...S.templates].sort((a, b) => (b.id === rec) - (a.id === rec));
   openSheet(
-    `<h2>${I("wa", "width=22 height=22")} ${t("chooseMsg")} — ${esc(c.name)}</h2>${list.map((tp) => `<a class="tpl" style="display:block;text-decoration:none;color:inherit" target="_blank" href="${waLink(c.phone, fillTpl(tplText(tp), s))}"><div class="hd"><div class="em">${TPL_EM[tp.cat] || "💬"}</div><div style="flex:1;font-weight:800">${esc(tplName(tp))}</div>${tp.id === rec ? '<span class="chip c-ok">★</span>' : ""}</div><div class="pv">${esc(fillTpl(tplText(tp), s))}</div></a>`).join("")}<button class="btn ghost" id="toMsgs">${I("msg")} ${t("manageMsgs")}</button>`,
+    `<h2>${I("wa", "width=22 height=22")} ${t("chooseMsg")} — ${esc(c.name)}</h2>${list.map((tp) => `<a class="tpl" style="display:block;text-decoration:none;color:inherit"${WA_T} href="${waLink(c.phone, fillTpl(tplText(tp), s))}"><div class="hd"><div class="em">${TPL_EM[tp.cat] || "💬"}</div><div style="flex:1;font-weight:800">${esc(tplName(tp))}</div>${tp.id === rec ? '<span class="chip c-ok">★</span>' : ""}</div><div class="pv">${esc(fillTpl(tplText(tp), s))}</div></a>`).join("")}<button class="btn ghost" id="toMsgs">${I("msg")} ${t("manageMsgs")}</button>`,
   );
   document.getElementById("toMsgs").onclick = () => {
     closeSheet();
@@ -4242,7 +4327,7 @@ function openSend(tplId, mode) {
          const sent = S.sent[k] === today();
          const href = r.c.phone ? waLink(r.c.phone, fillTpl(tplText(tp), r.s, r.c)) : "";
          return `<div class="camp"><div class="av" style="background:${r.s ? svc(r.s.serviceId).color : "var(--muted)"};width:38px;height:38px;font-size:14px">${esc(initials(r.c.name))}</div><div class="mid"><div class="t">${esc(r.c.name)}</div><div class="st">${esc(r.info)}</div></div>
-      ${!r.c.phone ? `<span class="chip c-mut">${t("noPhone")}</span>` : `<a data-sk="${esc(k)}" target="_blank" class="${sent ? "sent" : ""}" href="${href}">${sent ? t("sentToday") : I("wa", 'width=15 height=15 style="vertical-align:-3px"') + " " + t("send")}</a>`}</div>`;
+      ${!r.c.phone ? `<span class="chip c-mut">${t("noPhone")}</span>` : `<a data-sk="${esc(k)}"${WA_T} class="${sent ? "sent" : ""}" href="${href}">${sent ? t("sentToday") : I("wa", 'width=15 height=15 style="vertical-align:-3px"') + " " + t("send")}</a>`}</div>`;
        })
        .join("") || `<div class="empty">${t("noData")}</div>`
    }</div>
@@ -4368,8 +4453,8 @@ function render(anim) {
   document.getElementById("fab").classList.toggle("hidden", UI.tab === "home");
   const n = alerts().length;
   document.getElementById("bellBtn").innerHTML = I("bell") + (n ? `<span class="badge">${n}</span>` : "");
-  document.getElementById("hello").textContent = UI.tab === "home" ? t("hello") : t("appName");
-  document.getElementById("title").textContent = UI.tab === "home" ? t("appName") : t(UI.tab);
+  document.getElementById("hello").textContent = UI.tab === "home" ? t("hello") : S.settings.bizName || t("appName");
+  document.getElementById("title").textContent = UI.tab === "home" ? S.settings.bizName || t("appName") : t(UI.tab);
   document.getElementById("nav").innerHTML = TABS.map(
     ([k, ic]) =>
       `<button data-tab="${k}" class="${UI.tab === k ? "on" : ""}">${I(ic)}<span>${t("nav_" + k)}</span></button>`,
@@ -4380,6 +4465,7 @@ function render(anim) {
         if (UI.tab !== b.dataset.tab) {
           UI.tab = b.dataset.tab;
           UI.q = "";
+          UI.custDebt = false;
           if (UI.tab === "subs") UI.statusFilter = "all";
           window.scrollTo({ top: 0, behavior: "instant" });
           render(true);
@@ -4431,6 +4517,7 @@ function render(anim) {
         svcForm();
       }),
   );
+  document.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => goNav(b.dataset.nav)));
   document.querySelectorAll("[data-camp]").forEach((b) => (b.onclick = () => openCampaign()));
   document.querySelectorAll("[data-bk]").forEach((b) => (b.onclick = () => exportData()));
   document.querySelectorAll("[data-iosx]").forEach(
